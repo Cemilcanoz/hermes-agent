@@ -355,7 +355,7 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
         model, route, force_provider = channel_override_route(source and self._serving_channel_config(source), source)
         resolved = _resolve_gateway_model_context(model=model, route=route)
         if force_provider:
-            resolved = dataclasses.replace(resolved, provider=force_provider)
+            resolved = dataclasses.replace(resolved, provider=force_provider, provider_id=force_provider)
         context_length = resolved.context_length
         ctx_source = {
             "config": "config",
@@ -367,7 +367,7 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
         )
         lines = [
             t("gateway.session.info_model", model=resolved.model),
-            t("gateway.session.info_provider", provider=resolved.provider or "openrouter"),
+            t("gateway.session.info_provider", provider=resolved.provider_id or resolved.provider or "openrouter"),
             t("gateway.session.info_context", tokens=ctx_display, source=ctx_source),
         ]
         if (resolved.provider or "") == "moa":

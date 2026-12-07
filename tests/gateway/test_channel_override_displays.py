@@ -110,3 +110,33 @@ async def test_model_switch_keeps_named_custom_identity_of_channel_pin(home):
     assert "multiple configured providers" not in reply
     override = runner._session_model_overrides[runner._session_key_for_source(event.source)]
     assert (override["provider"], override["base_url"].rstrip("/")) == ("custom:channel-local", "http://127.0.0.1:7/v1")
+
+
+_TWO_NAMED_CUSTOM = [
+    {"name": "pc-ds", "base_url": "http://127.0.0.1:9/v1", "api_key": "k-pc", "models": ["deepseek-flash"]},
+    {"name": "chiyi-ds", "base_url": "http://127.0.0.1:7/v1", "api_key": "k-chiyi", "models": ["deepseek-flash"]}]
+
+
+def test_session_info_names_the_configured_custom_provider(home):
+    """#165611: /new reports ``custom:<name>``, not the ``custom`` transport every named entry shares."""
+    (home / "config.yaml").write_text(yaml.safe_dump({
+        "model": {"default": "deepseek-flash", "provider": "custom:pc-ds", "context_length": 1_000_000},
+        "custom_providers": _TWO_NAMED_CUSTOM}), encoding="utf-8")
+    runner = _runner()
+    runner.config.platforms[Platform.TELEGRAM].channel_overrides = {}
+    info = runner._format_session_info(_event("/new", None).source)
+    assert "custom:pc-ds" in info
+    assert "chiyi-ds" not in info
+
+
+def test_session_info_names_the_custom_provider_of_a_session_route(home):
+    """#165611: a session route on a bare ``custom`` transport is named by the entry owning its endpoint;
+    the context lookup still sees the transport it was handed."""
+    from gateway.run import _resolve_gateway_model_context
+    (home / "config.yaml").write_text(yaml.safe_dump({
+        "model": {"default": "deepseek-flash", "provider": "custom:pc-ds", "context_length": 1_000_000},
+        "custom_providers": _TWO_NAMED_CUSTOM}), encoding="utf-8")
+    resolved = _resolve_gateway_model_context("deepseek-flash", {
+        "provider": "custom", "base_url": "http://127.0.0.1:7/v1", "api_key": "k-chiyi"})
+    assert resolved.provider == "custom"
+    assert resolved.provider_id == "custom:chiyi-ds"

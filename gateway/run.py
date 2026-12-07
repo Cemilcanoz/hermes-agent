@@ -2188,6 +2188,9 @@ class _GatewayModelContext:
     base_url: str
     context_length: int
     context_source: str
+    # Display identity: ``custom:<name>`` for a named custom endpoint, where ``provider`` holds the
+    # shared ``custom`` transport every named entry resolves to (#165611). Never used for routing.
+    provider_id: str = ""
 
 
 def _resolve_gateway_model_context(
@@ -2205,6 +2208,7 @@ def _resolve_gateway_model_context(
     from agent.model_metadata import get_model_context_length
     resolved_model = model or _resolve_gateway_model()
     config_context_length = provider = base_url = api_key = custom_providers = None
+    requested_provider = None
     configured_model = configured_provider = configured_base_url = None
 
     def _read_config() -> None:
@@ -2229,7 +2233,7 @@ def _resolve_gateway_model_context(
             custom_providers = data.get("custom_providers")
 
     def _read_runtime() -> None:
-        nonlocal provider, base_url, api_key
+        nonlocal provider, base_url, api_key, requested_provider
         if route and (route.get("base_url") or route.get("_runtime_resolved")):
             # A session route with its own endpoint (a /model switch), or provider-specific runtime
             # already resolved by the caller, replaces the default runtime read. A persisted route
@@ -2239,9 +2243,14 @@ def _resolve_gateway_model_context(
             api_key = route.get("api_key")
             return
         runtime = _resolve_runtime_agent_kwargs()
+        requested_provider = runtime.get("requested_provider") or configured_provider
         provider = runtime.get("provider") or provider
         base_url = runtime.get("base_url") or base_url
         api_key = runtime.get("api_key")
+
+    def _provider_identity() -> str:
+        from hermes_cli.runtime_provider_custom import session_provider_identity
+        return session_provider_identity(provider, requested_provider, base_url, resolved_model)
 
     def _pin_still_applies() -> bool:
         # Drop a configured context_length pin when the effective route no longer matches (or on error).
@@ -2271,7 +2280,8 @@ def _resolve_gateway_model_context(
                       else "default" if fell_through else "detected")
     return _GatewayModelContext(
         model=resolved_model, provider=provider or "", base_url=base_url or "",
-        context_length=context_length, context_source=context_source)
+        context_length=context_length, context_source=context_source,
+        provider_id=_best_effort(_provider_identity) or provider or "")
 
 
 def _resolve_runtime_agent_kwargs_for_provider(provider: str, target_model: Optional[str] = None) -> dict:
