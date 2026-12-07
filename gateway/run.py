@@ -2208,15 +2208,16 @@ def _resolve_gateway_model_context(
     from agent.model_metadata import get_model_context_length
     resolved_model = model or _resolve_gateway_model()
     config_context_length = provider = base_url = api_key = custom_providers = None
-    requested_provider = None
+    requested_provider = config_data = None
     configured_model = configured_provider = configured_base_url = None
 
     def _read_config() -> None:
         nonlocal config_context_length, provider, base_url, custom_providers
-        nonlocal configured_model, configured_provider, configured_base_url
+        nonlocal configured_model, configured_provider, configured_base_url, config_data
         data = _load_gateway_config()
         if not data:
             return
+        config_data = data
         model_cfg = data.get("model", {})
         if isinstance(model_cfg, dict):
             configured_model = model_cfg.get("default") or model_cfg.get("model")
@@ -2239,6 +2240,7 @@ def _resolve_gateway_model_context(
             # already resolved by the caller, replaces the default runtime read. A persisted route
             # without either still resolves default credentials so a custom endpoint and its pin survive.
             provider = route.get("provider") or provider
+            requested_provider = route.get("requested_provider")
             base_url = route.get("base_url") or ""
             api_key = route.get("api_key")
             return
@@ -2250,7 +2252,7 @@ def _resolve_gateway_model_context(
 
     def _provider_identity() -> str:
         from hermes_cli.runtime_provider_custom import session_provider_identity
-        return session_provider_identity(provider, requested_provider, base_url, resolved_model)
+        return session_provider_identity(provider, requested_provider, base_url, resolved_model, config=config_data)
 
     def _pin_still_applies() -> bool:
         # Drop a configured context_length pin when the effective route no longer matches (or on error).

@@ -140,3 +140,33 @@ def test_session_info_names_the_custom_provider_of_a_session_route(home):
         "provider": "custom", "base_url": "http://127.0.0.1:7/v1", "api_key": "k-chiyi"})
     assert resolved.provider == "custom"
     assert resolved.provider_id == "custom:chiyi-ds"
+
+
+def test_session_route_keeps_its_requested_entry_on_a_shared_endpoint(home):
+    """Two named entries share one endpoint: the route's ``requested_provider`` picks the entry,
+    the endpoint alone cannot (#165611)."""
+    from gateway.run import _resolve_gateway_model_context
+    shared = [dict(entry, base_url="http://127.0.0.1:9/v1") for entry in _TWO_NAMED_CUSTOM]
+    (home / "config.yaml").write_text(yaml.safe_dump({
+        "model": {"default": "deepseek-flash", "provider": "custom:pc-ds", "context_length": 1_000_000},
+        "custom_providers": shared}), encoding="utf-8")
+    resolved = _resolve_gateway_model_context("deepseek-flash", {
+        "provider": "custom", "requested_provider": "custom:chiyi-ds",
+        "base_url": "http://127.0.0.1:9/v1", "api_key": "k-chiyi"})
+    assert resolved.provider_id == "custom:chiyi-ds"
+
+
+def test_unresolvable_channel_provider_beats_the_global_custom_name(home, monkeypatch):
+    """A channel override whose provider cannot resolve still names that provider, not the global entry."""
+    (home / "config.yaml").write_text(yaml.safe_dump({
+        "model": {"default": "deepseek-flash", "provider": "custom:pc-ds", "context_length": 1_000_000},
+        "custom_providers": _TWO_NAMED_CUSTOM}), encoding="utf-8")
+
+    def _broken(*_a, **_k):
+        raise RuntimeError("no creds")
+    monkeypatch.setattr("gateway.run._resolve_runtime_agent_kwargs_for_provider", _broken)
+    runner = _runner()
+    runner.config.platforms[Platform.TELEGRAM].channel_overrides = {
+        "777": ChannelOverride(model="deepseek-flash", provider="custom:broken")}
+    info = runner._format_session_info(_event("/new", "777").source)
+    assert "custom:broken" in info and "custom:pc-ds" not in info
