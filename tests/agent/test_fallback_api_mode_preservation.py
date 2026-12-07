@@ -233,6 +233,7 @@ class TestOpenCodeFamilyPerModelWire:
         ("entry", "resolved_base_url", "expected_mode"),
         [
             ({"provider": "opencode-go", "model": "muse-spark-1.3-contributor"}, "https://opencode.ai/zen/go/v1", "codex_responses"),
+            ({"provider": "opencode-go", "model": "subq-savant-1.4-free"}, "https://opencode.ai/zen/go/v1", "codex_responses"),
             ({"provider": "opencode-go", "model": "minimax-m2.7"}, "https://opencode.ai/zen/go/v1", "anthropic_messages"),
             ({"provider": "custom", "model": "muse-spark-1.3-contributor", "base_url": "https://opencode.ai/zen/go/v1", "api_key": "k"},
              "https://opencode.ai/zen/go/v1", "codex_responses"),
