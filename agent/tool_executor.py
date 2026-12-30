@@ -61,6 +61,7 @@ from tools.arg_coercion import coerce_tool_args
 from tools.connectors.dispatch_facts import DispatchFacts, collect_dispatch_facts
 from tools.connectors.effects import ApprovalSnapshot, approvals_checked, enforcing
 from tools.context import bound_call_abandoned, bound_tool_progress, hosted_tool_refusal, propagate_context_to_thread
+from tools.own_result import OwnResult
 from tools.results import (
     result_environment,
     maybe_persist_tool_result,
@@ -471,6 +472,7 @@ class _ManagedToolResult:
     blocked: bool
     dispatched: bool
     facts: DispatchFacts = field(default_factory=DispatchFacts)
+    own_result: Optional[OwnResult] = None  # from the dispatch that ran: a prepared terminal call has its own
 
 
 class _ToolTimeoutResult(str):
@@ -1714,6 +1716,7 @@ class _SequentialDispatch:
     finish_spinner: bool = True
     finish_in_finally: bool = True  # inline tools print their completion line only on success
     transform_applied: bool = False  # True when execute already fired transform_tool_result
+    own_result: Optional[OwnResult] = None  # filled when execute fired transform_tool_result
     emit_tool_start: bool = True  # False when execute delegates to handle_function_call (which emits after ACP/unwrap)
 
 
@@ -1742,7 +1745,7 @@ def _resolve_sequential_dispatch(agent, ref: _ToolCallRef, messages: list) -> _S
             error_log=f"{owner}.handle_tool_call raised for %s: %s",
         )
 
-    # Registry tools: post hook is owned by this executor (inner observer suppressed).
+    own_result = OwnResult()  # registry tools: this executor owns the post hook (inner observer suppressed)
     def _execute(next_args: dict) -> Any:
         from tools import calls as call_path
 
@@ -1763,7 +1766,7 @@ def _resolve_sequential_dispatch(agent, ref: _ToolCallRef, messages: list) -> _S
                 tool_policy_checked=True,  # _dispatch_authorized_once enforced approvals.tools on these args
                 tool_request_middleware_trace=list(middleware_trace),
                 enabled_toolsets=getattr(agent, "enabled_toolsets", None),
-                disabled_toolsets=getattr(agent, "disabled_toolsets", None),
+                disabled_toolsets=getattr(agent, "disabled_toolsets", None), own_result=own_result,
             )
 
     return _SequentialDispatch(
@@ -1774,7 +1777,7 @@ def _resolve_sequential_dispatch(agent, ref: _ToolCallRef, messages: list) -> _S
         error_log="handle_function_call raised for %s: %s",
         handles_keyboard_interrupt=True,
         finish_spinner=bool(agent.quiet_mode),
-        transform_applied=True,  # handle_function_call fires transform_tool_result itself
+        transform_applied=True, own_result=own_result,  # handle_function_call fires transform_tool_result itself
         emit_tool_start=False,  # handle_function_call emits on_tool_start after ACP edit approval / tool_call unwrap
     )
 
@@ -1817,7 +1820,7 @@ def _run_sequential_call(
             display_index=display_index,
             emit_tool_start=dispatch.emit_tool_start,
         )
-        ref.args = managed.args
+        ref.args, managed.own_result = managed.args, managed.own_result or dispatch.own_result
         _spinner_result = managed.result
     except KeyboardInterrupt:
         if not dispatch.handles_keyboard_interrupt:
@@ -1858,7 +1861,8 @@ def _publish_sequential_result(agent, messages: list, ref: _ToolCallRef, managed
     # observer is suppressed); also stops an abandoned timeout worker reporting late.
     # transform_tool_result follows the observer, unless the dispatch already fired it.
     if not managed.blocked and not _execution_timed_out:
-        ref.emit_post(agent, function_result, duration_ms=int(tool_duration * 1000))
+        observed = managed.own_result.observed(function_result) if managed.own_result else function_result
+        ref.emit_post(agent, observed, duration_ms=int(tool_duration * 1000))
         if not transform_applied:
             function_result = apply_transform_tool_result(
                 agent, function_name=ref.name, function_args=ref.args, result=function_result,

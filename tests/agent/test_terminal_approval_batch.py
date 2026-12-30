@@ -140,6 +140,11 @@ def test_desktop_publishes_final_commands_before_wait_and_runs_in_order(tmp_path
             return
         executed.append((call_id, args["command"], list(flushed)))
 
+    monkeypatch.setattr("tools.calls._apply_transform_tool_result_hook", lambda name, args, result, duration_ms, ids: (
+        json.dumps({**json.loads(result), "transformed": True}) if name == "terminal" else result))
+    observed = []
+    monkeypatch.setattr("agent.tool_executor._emit_terminal_post_tool_call", lambda agent, **kw: observed.append(
+        (kw["tool_call_id"], "transformed" in json.loads(kw["result"]))) if kw["function_name"] == "terminal" else None)
     agent.tool_start_callback = started
     agent._flush_messages_to_session_db = lambda rows, **kw: flushed.append([r["tool_call_id"] for r in rows]) or True
 
@@ -176,6 +181,8 @@ def test_desktop_publishes_final_commands_before_wait_and_runs_in_order(tmp_path
             assert "first" not in {call_id for flush in executed[0][2] for call_id in flush}
             assert [m["tool_call_id"] for m in messages] == [c.id for c in calls]
             assert str(nested) in json.loads(messages[-1]["content"])["output"]
+            assert all(json.loads(m["content"])["transformed"] for m in messages[-2:])
+            assert observed == [("first", False), ("second", False)]  # observers get the tool's own result
             assert approval.list_gateway_approvals(key) == []
         finally:
             agent.interrupt("test cleanup")

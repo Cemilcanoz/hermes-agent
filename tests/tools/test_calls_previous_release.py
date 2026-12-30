@@ -40,6 +40,19 @@ def test_tools_calls_imports_against_v0236_toolsets_and_fails_closed_for_parked_
     assert calls.is_parked_mcp_tool_selected("mcp__demo__ping", "demo", None, None) is False
 
 
+def test_tools_calls_imports_against_a_cached_context_without_newer_names(monkeypatch):
+    """#179234 added ``OwnResult`` for ``tools.calls``; the worker's cached ``tools.context`` predates it."""
+    real = importlib.import_module("tools.context")
+    legacy = types.ModuleType("tools.context")
+    vars(legacy).update({k: v for k, v in vars(real).items() if k != "OwnResult"})
+    monkeypatch.setattr(tools, "calls", importlib.import_module("tools.calls"))
+    monkeypatch.delitem(sys.modules, "tools.calls")
+    monkeypatch.setitem(sys.modules, "tools.context", legacy)
+    monkeypatch.setattr(tools, "context", legacy)
+
+    assert importlib.import_module("tools.calls").handle_function_call
+
+
 def test_v108_worker_runs_a_tool_call_after_the_update(monkeypatch):
     """The worker's cached ``recovery`` has no bridge vocabulary, and the updated connector dispatch cannot
     import against its cached connector modules: an ordinary tool call needs neither."""

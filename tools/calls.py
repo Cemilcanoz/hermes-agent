@@ -27,6 +27,7 @@ from tools import context as tool_context, schemas
 from tools.arg_coercion import coerce_tool_args
 from tools.connectors.effects import ApprovalSnapshot, approvals_checked, enforced
 from tools.context import CallIds
+from tools.own_result import OwnResult
 from tools.registry import registry, tool_error
 from tools.results import DEFAULT_RESULT_SIZE_CHARS, _sanitize_tool_error
 from tools.toolsets import CLIENT_SURFACE_TOOLSETS, _select_tool_names
@@ -543,6 +544,12 @@ def _apply_transform_tool_result_hook(function_name: str, function_args: dict[st
     return result
 
 
+def _keep_own_result(own_result: Optional[OwnResult], raw: Any, transformed: Any) -> Any:
+    if own_result is not None:
+        own_result.raw, own_result.transformed = raw, transformed
+    return transformed
+
+
 def _elapsed_ms(start: float) -> int:
     return int((time.monotonic() - start) * 1000)
 
@@ -555,6 +562,7 @@ def handle_function_call(
     skip_tool_execution_middleware: bool = False, tool_request_middleware_trace: Optional[list[dict[str, Any]]] = None,
     enabled_toolsets: Optional[list[str]] = None, disabled_toolsets: Optional[list[str]] = None,
     conversation_id: Optional[str] = None, tool_policy_checked: bool = False,
+    own_result: Optional[OwnResult] = None,
 ) -> str:
     """Route a tool call through hooks/middleware to the registry; returns a JSON string.
 
@@ -564,6 +572,8 @@ def handle_function_call(
     it (single-fire contract). enabled/disabled_toolsets scope the Tool Search
     bridge catalog to this session's grant (None = unrestricted). tool_policy_checked: the agent
     loop already enforced ``approvals.tools`` on the final args (never forwarded to a bridged tool).
+    own_result: filled with the result before ``transform_tool_result``, for a caller that suppressed
+    post_tool_call and emits it itself.
     """
     received_args = copy.deepcopy(function_args)
     function_args = coerce_tool_args(function_name, function_args)
@@ -617,7 +627,7 @@ def handle_function_call(
                 underlying_name, underlying_args, **asdict(ids), user_task=user_task, enabled_tools=enabled_tools,
                 skip_pre_tool_call_hook=False, skip_tool_request_middleware=False,
                 skip_tool_execution_middleware=False, tool_request_middleware_trace=list(trace),
-                enabled_toolsets=enabled_toolsets, disabled_toolsets=disabled_toolsets,
+                enabled_toolsets=enabled_toolsets, disabled_toolsets=disabled_toolsets, own_result=own_result,
             )
         finally:
             _validate_deferred_after_revival.reset(validate_token)
@@ -682,7 +692,8 @@ def handle_function_call(
             return _emit(result, duration_ms=duration_ms, status="blocked", error_type="tool_policy_block",
                          error_message=policy_blocks[0])
         _emit(result, duration_ms=duration_ms)
-        return _apply_transform_tool_result_hook(function_name, function_args, result, duration_ms, ids)
+        return _keep_own_result(own_result, result, _apply_transform_tool_result_hook(
+            function_name, function_args, result, duration_ms, ids))
 
     except Exception as e:
         from storage_user_copy import error_type_name

@@ -101,12 +101,14 @@ class _TerminalSlot:
                 self.tids.append(tid)
                 self.check_cancelled()
                 dispatch = te._resolve_sequential_dispatch(batch.agent, ref, batch.messages)
-                return te._run_agent_tool_execution_middleware(
+                managed = te._run_agent_tool_execution_middleware(
                     batch.agent, **ref.middleware_kwargs(), execute=dispatch.execute,
                     scope_block=pc.scope_block, display_index=self.index + 1,
                     authorization_gate=batch.authorization_gate,
                     emit_tool_start=dispatch.emit_tool_start,
                 )
+                managed.own_result = dispatch.own_result
+                return managed
         finally:
             self.ready.set()
             _slot.reset(token)

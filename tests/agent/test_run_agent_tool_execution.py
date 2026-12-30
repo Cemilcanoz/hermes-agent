@@ -854,6 +854,49 @@ class TestRuntimeToolTransformToolResult:
         assert str(tool_results[-1]["content"]) == 'REWRITTEN[todo_list]{"ok":true}'
 
 
+class TestRegistryToolObserverResult:
+    """Regression for #179234: ``post_tool_call`` gets a registry tool's own result once, whatever
+    ``transform_tool_result`` makes of it for the model."""
+
+    @staticmethod
+    def _run(agent, monkeypatch, path):
+        """Run one call; returns (results each hook got, the tool row's content)."""
+        from tools.registry import registry
+
+        seen = {"post_tool_call": [], "transform_tool_result": []}
+
+        def invoke(hook_name, **kwargs):
+            if hook_name in seen:
+                seen[hook_name].append((kwargs["result"], kwargs["status"]))
+            return [kwargs["result"] + "\n\nnote"] if hook_name == "transform_tool_result" else []
+
+        monkeypatch.setattr("hermes_cli.plugins._dispatch_pre_tool_call_hooks", lambda *a, **kw: (None, None))
+        monkeypatch.setattr("hermes_cli.lifecycle.has_hook", lambda name: True)
+        monkeypatch.setattr("hermes_cli.lifecycle.invoke_hook", invoke)
+        monkeypatch.setattr(registry, "dispatch", lambda name, args, **kw: '{"error": "boom"}')
+        messages = []
+        getattr(agent, f"_execute_tool_calls_{path}")(
+            _mock_assistant_msg(content="", tool_calls=[
+                _mock_tool_call(name="web_search", arguments='{"query": "q"}', call_id="c1")]),
+            messages, "task-1",
+        )
+        return seen, str(messages[-1]["content"])
+
+    @pytest.mark.parametrize("path", ["sequential", "concurrent"])
+    def test_observer_gets_the_tools_own_result(self, agent, monkeypatch, path):
+        seen, content = self._run(agent, monkeypatch, path)
+        own = ('{"error": "boom"}', "error")
+        assert seen == {"post_tool_call": [own], "transform_tool_result": [own]}
+        assert content.count("note") == 1
+
+    def test_observer_gets_what_execution_middleware_put_in_its_place(self, agent, monkeypatch):
+        monkeypatch.setattr("hermes_cli.middleware.run_tool_execution_middleware",
+                            lambda name, args, next_call, **kw: next_call(args).replace("boom", "***"))
+        seen, content = self._run(agent, monkeypatch, "sequential")
+        assert [result for result, _ in seen["post_tool_call"]] == ['{"error": "***"}\n\nnote']
+        assert "boom" not in content
+
+
 class TestParallelScopePathNormalization:
     def test_should_parallelize_tool_batch_rejects_same_file_with_mixed_path_spellings(self, tmp_path, monkeypatch):
         from agent.tool_dispatch_helpers import _should_parallelize_tool_batch
